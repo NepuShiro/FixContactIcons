@@ -30,17 +30,7 @@ public class Plugin : BasePlugin
         ResoniteHooks.OnEngineReady += () =>
         {
             // We could probably find a Method to patch for refreshing all Contacts, but this is fine for now
-            Engine.Current.Cloud.Contacts.ForeachContact(async void (c) =>
-            {
-                try
-                {
-                    await EnsureProfile(c);
-                }
-                catch (Exception e)
-                {
-                    Log.LogError(e);
-                }
-            });
+            Engine.Current.Cloud.Contacts.ForeachContactData(EnsureProfile);
 
             Engine.Current.Cloud.Contacts.ContactRemoved += EnsureProfile;
             Engine.Current.Cloud.Contacts.ContactAdded += EnsureProfile;
@@ -83,6 +73,10 @@ public class Plugin : BasePlugin
                 contact.Update(newUser);
             }
         }
+        catch (InvalidOperationException e) when (e.Message.Contains("Collection was modified"))
+        {
+            // Ignore this specific Exception
+        }
         catch (Exception e)
         {
             Log.LogError(e);
@@ -91,24 +85,16 @@ public class Plugin : BasePlugin
 
     private static async Task<User?> EnsureProfile(Contact contact)
     {
-        try
-        {
-            ContactCache[contact.ContactUserId] = contact;
+        ContactCache[contact.ContactUserId] = contact;
 
-            if (contact.Profile != null) return null;
+        if (contact.Profile != null) return null;
 
-            User? user = await GetUser(contact.ContactUserId);
-            if (user?.Profile == null) return null;
+        User? user = await GetUser(contact.ContactUserId);
+        if (user?.Profile == null) return null;
 
-            contact.Profile = user.Profile;
+        contact.Profile = user.Profile;
 
-            return user;
-        }
-        catch (Exception e)
-        {
-            Log.LogError(e);
-            return null;
-        }
+        return user;
     }
 
     private static async Task<User?> GetUser(string userId)
