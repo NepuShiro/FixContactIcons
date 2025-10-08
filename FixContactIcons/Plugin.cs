@@ -1,5 +1,6 @@
 ﻿using System.Text.Json;
 using BepInEx;
+using BepInEx.Configuration;
 using BepInEx.Logging;
 using BepInEx.NET.Common;
 using BepInExResoniteShim;
@@ -18,12 +19,16 @@ public class Plugin : BasePlugin
 {
     internal static new ManualLogSource Log = null!;
 
+    internal static ConfigEntry<bool> UpdateContactAfterEnsure = null!;
+
     private static readonly HttpClient HttpClient = new HttpClient();
     private static readonly Dictionary<string, Contact?> ContactCache = new Dictionary<string, Contact?>();
 
     public override void Load()
     {
         Log = base.Log;
+
+        UpdateContactAfterEnsure = Config.Bind("General", "Update contact after ensure", true, "Update the Contact after ensuring that they have a Profile");
 
         HarmonyInstance.PatchAll();
 
@@ -47,10 +52,14 @@ public class Plugin : BasePlugin
         [HarmonyPrefix]
         private static void Prefix(string userId, ref Uri overrideProfile)
         {
-            if (string.IsNullOrEmpty(userId) || overrideProfile != null) return;
-            if (!ContactCache.TryGetValue(userId, out Contact? contact) || string.IsNullOrEmpty(contact?.Profile?.IconUrl)) return;
+            if (overrideProfile != null) return;
 
-            overrideProfile = new Uri(contact.Profile.IconUrl);
+            if (string.IsNullOrEmpty(userId)) return;
+
+            if (!ContactCache.TryGetValue(userId, out Contact? contact) || string.IsNullOrEmpty(contact?.Profile?.IconUrl)) return;
+            if (!Uri.TryCreate(contact.Profile.IconUrl, UriKind.Absolute, out Uri? profileUrl)) return;
+
+            overrideProfile = profileUrl;
         }
     }
 
@@ -58,20 +67,14 @@ public class Plugin : BasePlugin
     {
         try
         {
-            User? newUser = await EnsureProfile(cd.Contact);
-            if (newUser == null) return;
+            bool ensured = await EnsureProfile(cd.Contact);
+            if (!ensured || !UpdateContactAfterEnsure.Value) return;
 
-            List<ContactItem> contacts = new List<ContactItem>();
-            Userspace.UserspaceWorld?.GetRadiantDash()?.Dash?.Screens?.FirstOrDefault(x => x is LegacyRadiantScreenWrapper<ContactsDialog>
-                                                                                           || x.Label.Value.Contains("Contacts")
-                                                                                           || x.Slot.GetComponent<LocaleStringDriver>()?.Key?.Value == "Dash.Screens.Contacts")?.Slot?.GetComponentsInChildren(contacts, x => x.Contact == cd.Contact || x.Data == cd);
+            RadiantDashScreen? contactScreen = Userspace.UserspaceWorld?.GetRadiantDash()?.Dash?.Screens?.FirstOrDefault(x => x is LegacyRadiantScreenWrapper<ContactsDialog> || x.Label.Value.Contains("Contacts") || x.Slot.GetComponent<LocaleStringDriver>()?.Key?.Value == "Dash.Screens.Contacts");
 
-            if (contacts.Count <= 0) return;
+            ContactItem? theContact = contactScreen?.Slot?.GetComponentInChildren<ContactItem>(x => x.Contact.ContactUserId == cd.Contact.ContactUserId);
 
-            foreach (ContactItem contact in contacts)
-            {
-                contact.Update(newUser);
-            }
+            theContact?.Update(cd.Contact, cd);
         }
         catch (InvalidOperationException e) when (e.Message.Contains("Collection was modified"))
         {
@@ -83,18 +86,20 @@ public class Plugin : BasePlugin
         }
     }
 
-    private static async Task<User?> EnsureProfile(Contact contact)
+    private static async Task<bool> EnsureProfile(Contact contact)
     {
         ContactCache[contact.ContactUserId] = contact;
 
-        if (contact.Profile != null) return null;
+        if (contact.Profile != null) return false;
 
         User? user = await GetUser(contact.ContactUserId);
-        if (user?.Profile == null) return null;
+        if (user?.Profile == null) return false;
 
         contact.Profile = user.Profile;
 
-        return user;
+        Log.LogDebug($"Ensured Profile for {contact.ContactUserId}");
+
+        return true;
     }
 
     private static async Task<User?> GetUser(string userId)
