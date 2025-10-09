@@ -71,10 +71,9 @@ public class Plugin : BasePlugin
             if (!ensured || !UpdateContactAfterEnsure.Value) return;
 
             RadiantDashScreen? contactScreen = Userspace.UserspaceWorld?.GetRadiantDash()?.Dash?.Screens?.FirstOrDefault(x => x is LegacyRadiantScreenWrapper<ContactsDialog> || x.Label.Value.Contains("Contacts") || x.Slot.GetComponent<LocaleStringDriver>()?.Key?.Value == "Dash.Screens.Contacts");
-
             ContactItem? theContact = contactScreen?.Slot?.GetComponentInChildren<ContactItem>(x => x.Contact.ContactUserId == cd.Contact.ContactUserId);
 
-            theContact?.Update(cd.Contact, cd);
+            theContact?.World?.RunSynchronously(() => theContact.Update(cd.Contact, cd));
         }
         catch (InvalidOperationException e) when (e.Message.Contains("Collection was modified"))
         {
